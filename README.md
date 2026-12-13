@@ -29,7 +29,24 @@ Eine HACS-kompatible **Lovelace Dashboard-Karte** für Home Assistant, die eine 
 1. `heatpump-cycle-table-card.js` nach `/config/www/heatpump-cycle-table-card.js` kopieren.
 2. Unter **Einstellungen → Dashboards → ⋮ → Ressourcen** als JavaScript-Modul `/local/heatpump-cycle-table-card.js` hinzufügen.
 
-## Beispiel-Konfiguration (YAML)
+## Konfiguration
+
+### Empfohlen: 1-Klick-Geräteauswahl (UI-Editor)
+Wähle im visuellen Karten-Editor einfach dein **Wärmepumpen-Gerät** aus der Integration *Heat Pump Cycle Counter* aus (z. B. `Wärmepumpe H13`). Alle 9 Entitäten (*Starts gesamt/heute*, *Heizen*, *Warmwasser*, *Betriebsmodus*, *Ø Taktlaufzeit 24h & 7T*) werden automatisch erkannt und zugeordnet! Optional kannst du zusätzlich deinen Außentemperatur-Sensor wählen.
+
+### Beispiel-Konfiguration (YAML – mit Gerät)
+
+```yaml
+type: custom:heatpump-cycle-table-card
+title: Wärmepumpe – Letzte 7 Tage
+days: 7
+device_id: DEINE_GERAETE_ID
+outdoor_temp_entity: sensor.h13_outdoor_temperature
+show_summary_kpis: true
+show_average_row: true
+```
+
+### Alternative: Manuelle Entitäts-Konfiguration (YAML)
 
 ```yaml
 type: custom:heatpump-cycle-table-card
@@ -48,8 +65,6 @@ avg_duration_7d_entity: sensor.warmepumpe_h13_o_taktlaufzeit_7_tage
 show_summary_kpis: true
 show_average_row: true
 ```
-
-*(Nur `starts_total_entity` ist Pflicht – alle anderen Entitäten sind optional; nicht konfigurierte Spalten werden automatisch ausgeblendet.)*
 
 ## Tests ausführen
 

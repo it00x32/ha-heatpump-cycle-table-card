@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   buildDailyRows,
   parseStatTimestamp,
+  resolveEntitiesFromRegistry,
   toLocalDateKey,
 } from "../heatpump-cycle-table-card.js";
 
@@ -89,4 +90,32 @@ test("buildDailyRows aggregates 7 full days + live today accurately", () => {
   // Averages over 7 full days: 87 / 7 = 12.4285...
   assert.equal(result.averages.fullDaysCount, 7);
   assert.ok(Math.abs(result.averages.starts - 87 / 7) < 1e-6);
+});
+
+test("resolveEntitiesFromRegistry maps all device entities by unique_id and German fallback", () => {
+  const registry = [
+    { entity_id: "sensor.wp_starts_gesamt", device_id: "dev1", unique_id: "abc_starts_total" },
+    { entity_id: "sensor.wp_heiz_starts_gesamt", device_id: "dev1", unique_id: "abc_heating_starts_total" },
+    { entity_id: "sensor.wp_ww_starts_gesamt", device_id: "dev1", unique_id: "abc_dhw_starts_total" },
+    { entity_id: "sensor.wp_starts_heute", device_id: "dev1", translation_key: "starts_today" },
+    { entity_id: "sensor.wp_betriebsmodus", device_id: "dev1" },
+    { entity_id: "sensor.wp_o_taktlaufzeit_24h", device_id: "dev1" },
+    { entity_id: "sensor.wp_o_taktlaufzeit_7_tage", device_id: "dev1" },
+    { entity_id: "binary_sensor.wp_aktiv", device_id: "dev1", unique_id: "abc_running" },
+    { entity_id: "sensor.other_starts_gesamt", device_id: "dev2", unique_id: "xyz_starts_total" },
+  ];
+
+  const resolved = resolveEntitiesFromRegistry(registry, "dev1", {
+    device_id: "dev1",
+    outdoor_temp_entity: "sensor.h13_outdoor_temperature",
+  });
+
+  assert.equal(resolved.starts_total_entity, "sensor.wp_starts_gesamt");
+  assert.equal(resolved.heating_starts_entity, "sensor.wp_heiz_starts_gesamt");
+  assert.equal(resolved.dhw_starts_entity, "sensor.wp_ww_starts_gesamt");
+  assert.equal(resolved.starts_today_entity, "sensor.wp_starts_heute");
+  assert.equal(resolved.mode_entity, "sensor.wp_betriebsmodus");
+  assert.equal(resolved.avg_duration_24h_entity, "sensor.wp_o_taktlaufzeit_24h");
+  assert.equal(resolved.avg_duration_7d_entity, "sensor.wp_o_taktlaufzeit_7_tage");
+  assert.equal(resolved.outdoor_temp_entity, "sensor.h13_outdoor_temperature");
 });

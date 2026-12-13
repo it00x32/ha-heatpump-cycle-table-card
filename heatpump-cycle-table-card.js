@@ -5,8 +5,82 @@
  * using Home Assistant's built-in recorder long-term statistics.
  */
 
-const CARD_VERSION = "1.0.0";
+const CARD_VERSION = "1.1.0";
 const REFRESH_INTERVAL_MS = 10 * 60 * 1000;
+
+const KEY_TO_CONFIG_FIELD = {
+  heating_starts_total: "heating_starts_entity",
+  dhw_starts_total: "dhw_starts_entity",
+  starts_total: "starts_total_entity",
+  heating_starts_today: "heating_starts_today_entity",
+  dhw_starts_today: "dhw_starts_today_entity",
+  starts_today: "starts_today_entity",
+  avg_cycle_duration_24h: "avg_duration_24h_entity",
+  avg_cycle_duration_7d: "avg_duration_7d_entity",
+  mode: "mode_entity",
+};
+
+const ENTITY_ID_FALLBACK_PATTERNS = [
+  ["heating_starts_today_entity", /(heating_starts_today|heiz_starts_heute)$/i],
+  ["dhw_starts_today_entity", /(dhw_starts_today|warmwasser_starts_heute|hot_water_starts_today)$/i],
+  ["starts_today_entity", /(starts_today|starts_heute)$/i],
+  ["heating_starts_entity", /(heating_starts_total|heiz_starts_gesamt)$/i],
+  ["dhw_starts_entity", /(dhw_starts_total|warmwasser_starts_gesamt|hot_water_starts_total)$/i],
+  ["starts_total_entity", /(starts_total|starts_gesamt)$/i],
+  ["mode_entity", /(mode|betriebsmodus|operating_mode)$/i],
+  ["avg_duration_24h_entity", /(avg_cycle_duration_24h|taktlaufzeit_24h|duration_24h)$/i],
+  ["avg_duration_7d_entity", /(avg_cycle_duration_7d|taktlaufzeit_7_tage|taktlaufzeit_7d|duration_7d)$/i],
+];
+
+/**
+ * Resolve all heatpump_cycle_counter entities belonging to a device_id.
+ * Matches by translation_key or unique_id suffix first (language-independent),
+ * then falls back to entity_id suffix patterns. Explicit config fields always win.
+ */
+export function resolveEntitiesFromRegistry(entries, deviceId, explicitConfig = {}) {
+  const resolved = { ...explicitConfig };
+  if (!deviceId || !entries) return resolved;
+
+  const list = Array.isArray(entries) ? entries : Object.values(entries);
+  const deviceEntries = list.filter(
+    (e) => e && e.device_id === deviceId && typeof e.entity_id === "string" && e.entity_id.startsWith("sensor.")
+  );
+
+  for (const entry of deviceEntries) {
+    let matchedField = null;
+
+    // 1. Exact translation_key match
+    if (entry.translation_key && KEY_TO_CONFIG_FIELD[entry.translation_key]) {
+      matchedField = KEY_TO_CONFIG_FIELD[entry.translation_key];
+    }
+
+    // 2. unique_id suffix match (e.g. "<entry_id>_starts_total")
+    if (!matchedField && typeof entry.unique_id === "string") {
+      for (const [key, field] of Object.entries(KEY_TO_CONFIG_FIELD)) {
+        if (entry.unique_id.endsWith(`_${key}`)) {
+          matchedField = field;
+          break;
+        }
+      }
+    }
+
+    // 3. Fallback entity_id suffix match (for non-admin hass.entities fallback)
+    if (!matchedField) {
+      for (const [field, pattern] of ENTITY_ID_FALLBACK_PATTERNS) {
+        if (pattern.test(entry.entity_id)) {
+          matchedField = field;
+          break;
+        }
+      }
+    }
+
+    if (matchedField && !resolved[matchedField]) {
+      resolved[matchedField] = entry.entity_id;
+    }
+  }
+
+  return resolved;
+}
 
 /**
  * Parse HA recorder timestamp (ms epoch, s epoch, or ISO string) into a local Date.
@@ -167,51 +241,22 @@ export function buildDailyRows({
 
 if (typeof window !== "undefined" && typeof HTMLElement !== "undefined") {
   const EDITOR_SCHEMA = [
-    { name: "title", selector: { text: {} } },
     {
-      name: "days",
-      selector: { number: { min: 1, max: 31, mode: "box" } },
-    },
-    {
-      name: "starts_total_entity",
-      required: true,
-      selector: { entity: { domain: "sensor" } },
-    },
-    {
-      name: "heating_starts_entity",
-      selector: { entity: { domain: "sensor" } },
-    },
-    {
-      name: "dhw_starts_entity",
-      selector: { entity: { domain: "sensor" } },
-    },
-    {
-      name: "starts_today_entity",
-      selector: { entity: { domain: "sensor" } },
-    },
-    {
-      name: "heating_starts_today_entity",
-      selector: { entity: { domain: "sensor" } },
-    },
-    {
-      name: "dhw_starts_today_entity",
-      selector: { entity: { domain: "sensor" } },
+      name: "device_id",
+      selector: {
+        device: {
+          integration: "heatpump_cycle_counter",
+        },
+      },
     },
     {
       name: "outdoor_temp_entity",
       selector: { entity: { domain: "sensor", device_class: "temperature" } },
     },
+    { name: "title", selector: { text: {} } },
     {
-      name: "mode_entity",
-      selector: { entity: { domain: "sensor" } },
-    },
-    {
-      name: "avg_duration_24h_entity",
-      selector: { entity: { domain: "sensor" } },
-    },
-    {
-      name: "avg_duration_7d_entity",
-      selector: { entity: { domain: "sensor" } },
+      name: "days",
+      selector: { number: { min: 1, max: 31, mode: "box" } },
     },
     {
       name: "show_summary_kpis",
@@ -221,23 +266,66 @@ if (typeof window !== "undefined" && typeof HTMLElement !== "undefined") {
       name: "show_average_row",
       selector: { boolean: {} },
     },
+    {
+      type: "expandable",
+      title: "Manuelle Entitäts-Auswahl (optional)",
+      schema: [
+        {
+          name: "starts_total_entity",
+          selector: { entity: { domain: "sensor" } },
+        },
+        {
+          name: "heating_starts_entity",
+          selector: { entity: { domain: "sensor" } },
+        },
+        {
+          name: "dhw_starts_entity",
+          selector: { entity: { domain: "sensor" } },
+        },
+        {
+          name: "starts_today_entity",
+          selector: { entity: { domain: "sensor" } },
+        },
+        {
+          name: "heating_starts_today_entity",
+          selector: { entity: { domain: "sensor" } },
+        },
+        {
+          name: "dhw_starts_today_entity",
+          selector: { entity: { domain: "sensor" } },
+        },
+        {
+          name: "mode_entity",
+          selector: { entity: { domain: "sensor" } },
+        },
+        {
+          name: "avg_duration_24h_entity",
+          selector: { entity: { domain: "sensor" } },
+        },
+        {
+          name: "avg_duration_7d_entity",
+          selector: { entity: { domain: "sensor" } },
+        },
+      ],
+    },
   ];
 
   const EDITOR_LABELS = {
+    device_id: "Wärmepumpen-Gerät (übernimmt alle Zähler automatisch)",
+    outdoor_temp_entity: "Außentemperatur-Sensor (optional)",
     title: "Kartentitel",
     days: "Vergangene Tage (Standard: 7)",
-    starts_total_entity: "Starts gesamt (total_increasing, Pflicht)",
-    heating_starts_entity: "Heiz-Starts gesamt (optional)",
-    dhw_starts_entity: "Warmwasser-Starts gesamt (optional)",
-    starts_today_entity: "Starts heute – Live (optional)",
-    heating_starts_today_entity: "Heiz-Starts heute – Live (optional)",
-    dhw_starts_today_entity: "Warmwasser-Starts heute – Live (optional)",
-    outdoor_temp_entity: "Außentemperatur-Sensor (optional)",
-    mode_entity: "Betriebsmodus-Sensor (optional)",
-    avg_duration_24h_entity: "Ø Taktlaufzeit 24h (optional)",
-    avg_duration_7d_entity: "Ø Taktlaufzeit 7 Tage (optional)",
     show_summary_kpis: "KPI-Übersichtsleiste anzeigen",
     show_average_row: "Ø/Tag-Zeile anzeigen",
+    starts_total_entity: "Starts gesamt (total_increasing)",
+    heating_starts_entity: "Heiz-Starts gesamt",
+    dhw_starts_entity: "Warmwasser-Starts gesamt",
+    starts_today_entity: "Starts heute – Live",
+    heating_starts_today_entity: "Heiz-Starts heute – Live",
+    dhw_starts_today_entity: "Warmwasser-Starts heute – Live",
+    mode_entity: "Betriebsmodus-Sensor",
+    avg_duration_24h_entity: "Ø Taktlaufzeit 24h",
+    avg_duration_7d_entity: "Ø Taktlaufzeit 7 Tage",
   };
 
   class HeatPumpCycleTableCardEditor extends HTMLElement {
@@ -299,6 +387,9 @@ if (typeof window !== "undefined" && typeof HTMLElement !== "undefined") {
       this._error = null;
       this._lastFetch = 0;
       this._configKey = "";
+      this._registryEntries = null;
+      this._resolvedDeviceId = null;
+      this._resolvingDevice = false;
     }
 
     static getConfigElement() {
@@ -309,10 +400,39 @@ if (typeof window !== "undefined" && typeof HTMLElement !== "undefined") {
       return {
         title: "Wärmepumpe – Letzte 7 Tage",
         days: 7,
-        starts_total_entity: "",
+        device_id: "",
         show_summary_kpis: true,
         show_average_row: true,
       };
+    }
+
+    _effectiveConfig() {
+      const cfg = this._config || {};
+      if (!cfg.device_id) return cfg;
+      const source = this._registryEntries || this._hass?.entities || null;
+      return resolveEntitiesFromRegistry(source, cfg.device_id, cfg);
+    }
+
+    async _ensureDeviceResolved() {
+      const deviceId = this._config?.device_id;
+      if (!deviceId || !this._hass) return;
+      if (this._resolvedDeviceId === deviceId || this._resolvingDevice) return;
+
+      this._resolvingDevice = true;
+      try {
+        const list = await this._hass.callWS({
+          type: "config/entity_registry/list",
+        });
+        if (Array.isArray(list)) {
+          this._registryEntries = list;
+        }
+      } catch (_err) {
+        // Non-admin users fall back cleanly to hass.entities
+        this._registryEntries = this._hass.entities || [];
+      } finally {
+        this._resolvedDeviceId = deviceId;
+        this._resolvingDevice = false;
+      }
     }
 
     setConfig(config) {
@@ -327,6 +447,7 @@ if (typeof window !== "undefined" && typeof HTMLElement !== "undefined") {
         ...config,
       };
       const nextKey = JSON.stringify([
+        this._config.device_id,
         this._config.days,
         this._config.starts_total_entity,
         this._config.heating_starts_entity,
@@ -336,6 +457,9 @@ if (typeof window !== "undefined" && typeof HTMLElement !== "undefined") {
       if (nextKey !== this._configKey) {
         this._configKey = nextKey;
         this._lastFetch = 0;
+        if (this._config.device_id !== this._resolvedDeviceId) {
+          this._resolvedDeviceId = null;
+        }
         if (this._hass) {
           this._fetchStatistics(true);
         }
@@ -359,11 +483,14 @@ if (typeof window !== "undefined" && typeof HTMLElement !== "undefined") {
 
     async _fetchStatistics(force = false) {
       if (!this._hass || (this._loading && !force)) return;
+      await this._ensureDeviceResolved();
+      const cfg = this._effectiveConfig();
+
       const statIds = [
-        this._config.starts_total_entity,
-        this._config.heating_starts_entity,
-        this._config.dhw_starts_entity,
-        this._config.outdoor_temp_entity,
+        cfg.starts_total_entity,
+        cfg.heating_starts_entity,
+        cfg.dhw_starts_entity,
+        cfg.outdoor_temp_entity,
       ].filter(Boolean);
 
       if (statIds.length === 0) {
@@ -425,8 +552,8 @@ if (typeof window !== "undefined" && typeof HTMLElement !== "undefined") {
       });
     }
 
-    _renderModePill() {
-      const mode = this._stateValue(this._config.mode_entity);
+    _renderModePill(cfg) {
+      const mode = this._stateValue(cfg.mode_entity);
       if (!mode) return "";
       const map = {
         heating: { label: "Heizen", cls: "pill-heating" },
@@ -439,7 +566,7 @@ if (typeof window !== "undefined" && typeof HTMLElement !== "undefined") {
 
     _render() {
       if (!this.shadowRoot) return;
-      const cfg = this._config;
+      const cfg = this._effectiveConfig();
       const now = new Date();
       const locale = this._hass?.locale?.language || "de-DE";
       const timeStr = now.toLocaleTimeString(locale, {
@@ -499,7 +626,8 @@ if (typeof window !== "undefined" && typeof HTMLElement !== "undefined") {
         `
         : "";
 
-      const missingConfig = !cfg.starts_total_entity && !cfg.heating_starts_entity;
+      const missingConfig =
+        !cfg.device_id && !cfg.starts_total_entity && !cfg.heating_starts_entity;
 
       const bodyRowsHtml = rows
         .map((r) => {
@@ -716,13 +844,13 @@ if (typeof window !== "undefined" && typeof HTMLElement !== "undefined") {
           <div class="header">
             <div class="title-wrap">
               <h2 class="title">${cfg.title || "Wärmepumpe"}</h2>
-              ${this._renderModePill()}
+              ${this._renderModePill(cfg)}
             </div>
             <button class="refresh-btn" title="Aktualisieren" aria-label="Aktualisieren">↻</button>
           </div>
           ${
             missingConfig
-              ? `<div class="notice">Bitte wähle mindestens <code>starts_total_entity</code> in den Karteneinstellungen aus.</div>`
+              ? `<div class="notice">Bitte wähle dein <strong>Wärmepumpen-Gerät</strong> (oder manuell <code>starts_total_entity</code>) in den Karteneinstellungen aus.</div>`
               : this._error
                 ? `<div class="notice error">Fehler beim Laden der Statistiken: ${this._error}</div>`
                 : `
